@@ -1,55 +1,105 @@
-/* ========================================
-   App Component
-   ========================================
-   Demonstrates: React Router navigation setup,
-   Navbar & Footer persistent layout shell,
-   useEffect for initializing mock data in localStorage
-   ======================================== */
+import { useEffect, lazy, Suspense } from 'react';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { ComplaintProvider } from './context/ComplaintContext';
+import { useAppDispatch } from './store/hooks';
+import { restoreSession } from './store/slices/authSlice';
+import { ROLES } from './data/mockData';
+import MainLayout from './components/MainLayout';
+import { ProtectedRoute, PublicOnlyRoute } from './routes/ProtectedRoute';
+import LoadingState from './components/common/LoadingState';
 
-import { useEffect } from 'react';
-import { Routes, Route } from 'react-router-dom';
-import Navbar from './components/Navbar';
-import Footer from './components/Footer';
-
-// Pages
+// Public Pages
 import Home from './pages/Home';
-import ReportGarbage from './pages/ReportGarbage';
 import TrackComplaint from './pages/TrackComplaint';
-import CitizenDashboard from './pages/CitizenDashboard';
-import MunicipalDashboard from './pages/MunicipalDashboard';
+import Login from './pages/auth/Login';
+import Register from './pages/auth/Register';
+import NotFound from './pages/NotFound';
 
-// Mock data & utilities
-import { getComplaints, saveComplaints } from './utils/helpers';
-import { mockComplaints } from './data/mockData';
+// Lazy-loaded Role Pages
+const ReportGarbage = lazy(() => import('./pages/ReportGarbage'));
+const CitizenDashboard = lazy(() => import('./pages/citizen/CitizenDashboard'));
+const CitizenComplaints = lazy(() => import('./pages/citizen/CitizenComplaints'));
+const CitizenComplaintDetail = lazy(() => import('./pages/citizen/CitizenComplaintDetail'));
+const CitizenProfile = lazy(() => import('./pages/citizen/CitizenProfile'));
+
+const MunicipalDashboard = lazy(() => import('./pages/municipal/MunicipalDashboard'));
+const MunicipalComplaints = lazy(() => import('./pages/municipal/MunicipalComplaints'));
+const MunicipalComplaintDetail = lazy(() => import('./pages/municipal/MunicipalComplaintDetail'));
+const MunicipalEmployees = lazy(() => import('./pages/municipal/MunicipalEmployees'));
+const MunicipalProfile = lazy(() => import('./pages/municipal/MunicipalProfile'));
+
+const EmployeeDashboard = lazy(() => import('./pages/employee/EmployeeDashboard'));
+const EmployeeTasks = lazy(() => import('./pages/employee/EmployeeTasks'));
+const EmployeeTaskDetail = lazy(() => import('./pages/employee/EmployeeTaskDetail'));
+const EmployeeProfile = lazy(() => import('./pages/employee/EmployeeProfile'));
 
 function App() {
-  // Seed localStorage with mock complaints on first launch if empty
-  useEffect(function () {
-    const existing = getComplaints();
-    if (!existing || existing.length === 0) {
-      saveComplaints(mockComplaints);
-    }
-  }, []);
+  const dispatch = useAppDispatch();
+
+  useEffect(() => {
+    dispatch(restoreSession());
+  }, [dispatch]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
-      {/* Navigation Header */}
-      <Navbar />
-
-      {/* Main Page Routing */}
-      <div style={{ flex: 1 }}>
+    <ComplaintProvider>
+      <Suspense
+        fallback={
+          <div className="page">
+            <div className="container">
+              <LoadingState message="Loading portal view..." />
+            </div>
+          </div>
+        }
+      >
         <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/report" element={<ReportGarbage />} />
-          <Route path="/track" element={<TrackComplaint />} />
-          <Route path="/citizen" element={<CitizenDashboard />} />
-          <Route path="/municipal" element={<MunicipalDashboard />} />
-        </Routes>
-      </div>
+          <Route element={<MainLayout />}>
+            {/* Public Routes */}
+            <Route path="/" element={<Home />} />
+            <Route path="/track" element={<TrackComplaint />} />
 
-      {/* Site Footer */}
-      <Footer />
-    </div>
+            {/* Public-Only Auth Routes */}
+            <Route element={<PublicOnlyRoute />}>
+              <Route path="/login" element={<Login />} />
+              <Route path="/login/:role" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+            </Route>
+
+            {/* Citizen Protected Routes */}
+            <Route element={<ProtectedRoute allowedRoles={[ROLES.CITIZEN]} />}>
+              <Route path="/citizen" element={<Navigate to="/citizen/dashboard" replace />} />
+              <Route path="/citizen/dashboard" element={<CitizenDashboard />} />
+              <Route path="/citizen/report" element={<ReportGarbage />} />
+              <Route path="/citizen/complaints" element={<CitizenComplaints />} />
+              <Route path="/citizen/complaints/:id" element={<CitizenComplaintDetail />} />
+              <Route path="/citizen/profile" element={<CitizenProfile />} />
+              <Route path="/report" element={<ReportGarbage />} />
+            </Route>
+
+            {/* Municipal Officer Protected Routes */}
+            <Route element={<ProtectedRoute allowedRoles={[ROLES.MUNICIPAL]} />}>
+              <Route path="/municipal" element={<Navigate to="/municipal/dashboard" replace />} />
+              <Route path="/municipal/dashboard" element={<MunicipalDashboard />} />
+              <Route path="/municipal/complaints" element={<MunicipalComplaints />} />
+              <Route path="/municipal/complaints/:id" element={<MunicipalComplaintDetail />} />
+              <Route path="/municipal/employees" element={<MunicipalEmployees />} />
+              <Route path="/municipal/profile" element={<MunicipalProfile />} />
+            </Route>
+
+            {/* Sanitation Employee Protected Routes */}
+            <Route element={<ProtectedRoute allowedRoles={[ROLES.EMPLOYEE]} />}>
+              <Route path="/employee" element={<Navigate to="/employee/dashboard" replace />} />
+              <Route path="/employee/dashboard" element={<EmployeeDashboard />} />
+              <Route path="/employee/tasks" element={<EmployeeTasks />} />
+              <Route path="/employee/tasks/:id" element={<EmployeeTaskDetail />} />
+              <Route path="/employee/profile" element={<EmployeeProfile />} />
+            </Route>
+
+            {/* 404 Catch-all */}
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </ComplaintProvider>
   );
 }
 

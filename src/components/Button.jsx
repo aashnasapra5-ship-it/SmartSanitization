@@ -1,34 +1,44 @@
-/* ========================================
-   Button Component
-   ========================================
-   Demonstrates: Props (variant, size, children, onClick, type),
-   reusable component, JSX, conditional className
-   ======================================== */
-
-function Button({ children, variant = 'primary', size = '', onClick, type = 'button', disabled = false }) {
-  // Build className from props
-  let className = 'btn';
+function Button({
+  children,
+  variant = 'primary',
+  size = '',
+  onClick,
+  type = 'button',
+  disabled = false,
+  className = '',
+  ...rest
+}) {
+  const classes = ['btn'];
 
   if (variant === 'primary') {
-    className = className + ' btn-primary';
+    classes.push('btn-primary');
+  } else if (variant === 'emerald') {
+    classes.push('btn-emerald');
   } else if (variant === 'secondary') {
-    className = className + ' btn-secondary';
+    classes.push('btn-secondary');
   } else if (variant === 'danger') {
-    className = className + ' btn-danger';
+    classes.push('btn-danger');
+  } else if (variant === 'outline-light') {
+    classes.push('btn-outline-light');
   }
 
   if (size === 'sm') {
-    className = className + ' btn-sm';
+    classes.push('btn-sm');
   } else if (size === 'lg') {
-    className = className + ' btn-lg';
+    classes.push('btn-lg');
+  }
+
+  if (className) {
+    classes.push(className);
   }
 
   return (
     <button
-      className={className}
+      className={classes.join(' ')}
       onClick={onClick}
       type={type}
       disabled={disabled}
+      {...rest}
     >
       {children}
     </button>
