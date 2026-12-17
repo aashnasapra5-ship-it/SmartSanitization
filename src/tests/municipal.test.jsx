@@ -2,27 +2,29 @@ import { describe, test, expect } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderAppAt } from './testUtils';
-import { loginUser } from '../services/authService';
+import { isComplaintInOfficerJurisdiction } from '../utils/helpers';
+import { loginUser, restoreAuthSession } from '../services/authService';
 import { mockComplaints, ROLES } from '../data/mockData';
 
-async function seedAuthSession(email, password, expectedRole) {
-  await loginUser({ email, password, expectedRole });
-}
+describe('Municipal Assignment, Verification & Jurisdiction Tests (Tests 5 & 7)', () => {
+  const bangaloreComplaint = mockComplaints.find((c) => c.id === 'SS-20240823-GH78');
+  const unauthorizedLocalityComplaint = mockComplaints.find((c) => c.id === 'SS-20240826-MN22');
+  const otherCityComplaint = mockComplaints.find((c) => c.id === 'SS-20240825-KL11');
 
-describe('Municipal Officer Portal', () => {
-  test('5. Municipal employee assignment: validates empty selection and assigns employee & vehicle', async () => {
+  test('5. Municipal employee assignment: validates empty selection, enforces jurisdiction, and assigns employee & vehicle', async () => {
     const user = userEvent.setup();
-    await seedAuthSession('officer@smartsanitization.gov.in', 'Officer@123', ROLES.MUNICIPAL);
+    await loginUser({
+      email: 'officer@smartsanitization.gov.in',
+      password: 'Officer@123',
+      expectedRole: ROLES.MUNICIPAL,
+    });
 
-    // Verify locality-level area filtering on MunicipalComplaints:
-    // Bangalore officer sees Bangalore authorized localities, NOT Pune (SS-20240825-KL11) or unauthorized Yelahanka, Bangalore (SS-20240826-MN22)
     const listView = renderAppAt('/municipal/complaints');
     expect(await screen.findAllByText('SS-20240823-GH78')).not.toHaveLength(0);
     expect(screen.queryByText('SS-20240825-KL11')).not.toBeInTheDocument();
     expect(screen.queryByText('SS-20240826-MN22')).not.toBeInTheDocument();
     listView.unmount();
 
-    // Verify out-of-area direct detail access is blocked (both different city and unauthorized locality in same city)
     const blockedDetailView = renderAppAt('/municipal/complaints/SS-20240825-KL11');
     expect(await screen.findByText(/Outside Authorized Area/i)).toBeInTheDocument();
     blockedDetailView.unmount();
@@ -32,15 +34,12 @@ describe('Municipal Officer Portal', () => {
     blockedLocalityView.unmount();
 
     renderAppAt('/municipal/complaints/SS-20240823-GH78');
-
     expect(await screen.findByRole('heading', { name: /Complaint Inspection & Dispatch/i })).toBeInTheDocument();
     expect(await screen.findByText('SS-20240823-GH78')).toBeInTheDocument();
 
-    // Reject invalid (empty) assignment
     await user.click(screen.getByRole('button', { name: /Assign Task to Employee/i }));
     expect(await screen.findByText(/Please select a sanitation employee to assign/i)).toBeInTheDocument();
 
-    // Assign Kavitha R (E004) — automatically populates vehicle KA-04-TK-5566
     await user.selectOptions(screen.getByLabelText(/Sanitation Employee/i), 'E004');
     expect(screen.getByLabelText(/Collection Vehicle/i)).toHaveValue('KA-04-TK-5566');
 
@@ -71,12 +70,15 @@ describe('Municipal Officer Portal', () => {
     );
     localStorage.setItem('smartsanitization_complaints', JSON.stringify(seeded));
 
-    await seedAuthSession('officer@smartsanitization.gov.in', 'Officer@123', ROLES.MUNICIPAL);
+    await loginUser({
+      email: 'officer@smartsanitization.gov.in',
+      password: 'Officer@123',
+      expectedRole: ROLES.MUNICIPAL,
+    });
     const first = renderAppAt('/municipal/complaints/SS-20240822-EF56');
 
     expect(await screen.findByText(/Cleared roadside debris\./i)).toBeInTheDocument();
 
-    // Reject completion with a reason -> returns to In Progress
     await user.click(screen.getByRole('button', { name: /Reject & Return/i }));
     await user.type(screen.getByLabelText(/Rejection Reason/i), 'Corner rubble still remaining');
     await user.click(screen.getByRole('button', { name: /Confirm Rejection/i }));
@@ -86,7 +88,6 @@ describe('Municipal Officer Portal', () => {
     expect(stored.find((c) => c.id === 'SS-20240822-EF56').status).toBe('In Progress');
     first.unmount();
 
-    // Re-submit proof & approve to Resolved
     stored = stored.map((c) =>
       c.id === 'SS-20240822-EF56' ? { ...c, status: 'Awaiting Verification' } : c
     );
@@ -100,5 +101,133 @@ describe('Municipal Officer Portal', () => {
     ).toBeInTheDocument();
     const finalStored = JSON.parse(localStorage.getItem('smartsanitization_complaints') || '[]');
     expect(finalStored.find((c) => c.id === 'SS-20240822-EF56').status).toBe('Resolved');
+  });
+
+  test('denies access when officer is missing assignedCity', () => {
+    expect(
+      isComplaintInOfficerJurisdiction(bangaloreComplaint, {
+        id: 'MUN-TEST-1',
+        role: ROLES.MUNICIPAL,
+        authorizedAreas: ['Jayanagar'],
+      })
+    ).toBe(false);
+  });
+
+  test('denies access when officer is missing authorizedAreas', () => {
+    expect(
+      isComplaintInOfficerJurisdiction(bangaloreComplaint, {
+        id: 'MUN-TEST-2',
+        role: ROLES.MUNICIPAL,
+        assignedCity: 'Bangalore',
+      })
+    ).toBe(false);
+  });
+
+  test('denies access when officer has an empty authorizedAreas list', () => {
+    expect(
+      isComplaintInOfficerJurisdiction(bangaloreComplaint, {
+        id: 'MUN-TEST-3',
+        role: ROLES.MUNICIPAL,
+        assignedCity: 'Bangalore',
+        authorizedAreas: [],
+      })
+    ).toBe(false);
+    expect(
+      isComplaintInOfficerJurisdiction(bangaloreComplaint, {
+        id: 'MUN-TEST-4',
+        role: ROLES.MUNICIPAL,
+        assignedCity: 'Bangalore',
+        authorizedAreas: ['   '],
+      })
+    ).toBe(false);
+  });
+
+  test('denies complaint from another city and unauthorized locality, allows authorized locality', () => {
+    const officer = {
+      id: 'MUN-201',
+      role: ROLES.MUNICIPAL,
+      assignedCity: 'Bangalore',
+      authorizedAreas: ['Koramangala', 'Jayanagar'],
+    };
+    expect(isComplaintInOfficerJurisdiction(otherCityComplaint, officer)).toBe(false);
+    expect(isComplaintInOfficerJurisdiction(unauthorizedLocalityComplaint, officer)).toBe(false);
+    expect(isComplaintInOfficerJurisdiction(bangaloreComplaint, officer)).toBe(true);
+  });
+
+  test('migrates older saved municipal account missing authorizedAreas while preserving info, password, and valid existing areas', async () => {
+    await loginUser({
+      email: 'officer@smartsanitization.gov.in',
+      password: 'Officer@123',
+      expectedRole: ROLES.MUNICIPAL,
+    });
+
+    const savedUsers = JSON.parse(localStorage.getItem('smartsanitization_users') || '[]');
+    const legacyUsers = savedUsers.map((u) => {
+      if (u.id === 'MUN-201') {
+        const { authorizedAreas: _removed, ...withoutAreas } = u;
+        return {
+          ...withoutAreas,
+          fullName: 'Meera Legacy',
+          phone: '9999888877',
+          assignedCity: 'Bangalore',
+        };
+      }
+      if (u.id === 'MUN-202') {
+        return { ...u, assignedCity: 'Chennai', authorizedAreas: ['Adyar'] };
+      }
+      return u;
+    });
+    localStorage.setItem('smartsanitization_users', JSON.stringify(legacyUsers));
+
+    const restored = await restoreAuthSession();
+    expect(restored.user.fullName).toBe('Meera Legacy');
+    expect(restored.user.phone).toBe('9999888877');
+    expect(restored.user.assignedCity).toBe('Bangalore');
+    expect(restored.user.authorizedAreas).toContain('Jayanagar');
+
+    const reLogin = await loginUser({
+      email: 'officer@smartsanitization.gov.in',
+      password: 'Officer@123',
+      expectedRole: ROLES.MUNICIPAL,
+    });
+    expect(reLogin.user.authorizedAreas).toContain('Koramangala');
+
+    const afterUsers = JSON.parse(localStorage.getItem('smartsanitization_users') || '[]');
+    expect(afterUsers.find((u) => u.id === 'MUN-202').authorizedAreas).toEqual(['Adyar']);
+  });
+
+  test('blocks direct detail route and empties list when logged-in officer lacks valid authorizedAreas', async () => {
+    await loginUser({
+      email: 'officer@smartsanitization.gov.in',
+      password: 'Officer@123',
+      expectedRole: ROLES.MUNICIPAL,
+    });
+
+    const users = JSON.parse(localStorage.getItem('smartsanitization_users') || '[]');
+    const baseOfficer = users.find((u) => u.id === 'MUN-201');
+    users.push({
+      ...baseOfficer,
+      id: 'MUN-999',
+      email: 'mysore.officer@smartsanitization.gov.in',
+      fullName: 'Restricted Officer',
+      jurisdiction: 'Mysore Zone',
+      assignedCity: 'Mysore',
+      authorizedAreas: [],
+    });
+    localStorage.setItem('smartsanitization_users', JSON.stringify(users));
+
+    await loginUser({
+      email: 'mysore.officer@smartsanitization.gov.in',
+      password: 'Officer@123',
+      expectedRole: ROLES.MUNICIPAL,
+    });
+
+    const listView = renderAppAt('/municipal/complaints');
+    expect(await screen.findByText(/No complaints in Mysore Zone/i)).toBeInTheDocument();
+    listView.unmount();
+
+    const detailView = renderAppAt('/municipal/complaints/SS-20240823-GH78');
+    expect(await screen.findByText(/Outside Authorized Area/i)).toBeInTheDocument();
+    detailView.unmount();
   });
 });
